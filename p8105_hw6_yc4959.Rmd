@@ -122,7 +122,8 @@ Most cities have an estimated odds ratio below 1, so homicides with male victims
 
 ### Draw bootstrap samples and fit models
 
-I used the Central Park weather data and drew 5000 bootstrap samples. For each sample, I fit a linear regression with `tmax` as the outcome and `tmin` and `prcp` as predictors.
+I used the Central Park weather data and wrote a `boot_sample` function to draw 5000 bootstrap samples. 
+For each sample, I fit a linear regression with `tmax` as the outcome and `tmin` and `prcp` as predictors.
 
 ```{r}
 data("weather_df")
@@ -132,14 +133,23 @@ central_park_df =
   filter(name == "CentralPark_NY") |> 
   select(tmax, tmin, prcp)
 
-boot_results = 
-  central_park_df |> 
-  modelr::bootstrap(n = 5000) |> 
+boot_sample = function(df) {
+  sample_frac(df, replace = TRUE)
+}
+
+boot_straps = 
+  tibble(strap_number = 1:5000) |> 
   mutate(
-    models = map(strap, \(df) lm(tmax ~ tmin + prcp, data = df)),
+    strap_sample = map(strap_number, \(i) boot_sample(df = central_park_df))
+  )
+
+bootstrap_results = 
+  boot_straps |> 
+  mutate(
+    models = map(strap_sample, \(df) lm(tmax ~ tmin + prcp, data = df)),
     glance = map(models, broom::glance),
     results = map(models, broom::tidy)) |> 
-  select(-strap, -models)
+  select(-strap_sample, -models)
 ```
 
 ### Extract the two quantities
@@ -148,17 +158,17 @@ I used `broom::glance()` to get r-squared and `broom::tidy()` to get the coeffic
 
 ```{r}
 r_squared_df = 
-  boot_results |> 
-  select(.id, glance) |> 
+  bootstrap_results |>
+  select(glance) |> 
   unnest(glance) |> 
-  select(.id, r_squared = r.squared)
+  select(r_squared = r.squared)
 
 beta_df = 
-  boot_results |> 
-  select(.id, results) |> 
+  bootstrap_results |> 
+  select(strap_number, results) |> 
   unnest(results) |> 
   filter(term %in% c("tmin", "prcp")) |> 
-  select(.id, term, estimate) |> 
+  select(strap_number, term, estimate) |> 
   pivot_wider(
     names_from = term, 
     values_from = estimate) |> 
@@ -271,7 +281,9 @@ The residuals are centered around 0 across the range of fitted values, and there
 
 ### Compare models with cross validation
 
-I compared my model to two other models using 100 Monte Carlo cross-validation splits. The first uses length at birth and gestational age as main effects. The second uses head circumference, length, sex, and all interactions between them.
+I compared my model to two other models using 100 Monte Carlo cross-validation splits. 
+The first uses length at birth and gestational age as main effects. 
+The second uses head circumference, length, sex, and all interactions between them.
 
 ```{r}
 cv_df = 
@@ -291,6 +303,7 @@ cv_df =
     rmse_main = map2_dbl(main_mod, test, \(mod, df) rmse(model = mod, data = df)),
     rmse_interaction = map2_dbl(interaction_mod, test, \(mod, df) rmse(model = mod, data = df)))
 ```
+
 
 ```{r}
 cv_df |> 
